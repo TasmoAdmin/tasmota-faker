@@ -262,7 +262,7 @@ class TasmoAdminDevice:
         return cls(
             id=idx,
             name=name,
-            ip='127.0.0.1',
+            ip=_host_ip(),
             username='',
             password='',
             img='bulb_1',
@@ -325,6 +325,17 @@ def _status_device_name(port: int, timeout: float = 3.0) -> str | None:
     if device_name:
         return str(device_name)
     return None
+
+def _host_ip() -> str:
+    """Primary outbound IPv4 address; '127.0.0.1' if undeterminable."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(('192.0.2.1', 80))  # TEST-NET-1; UDP connect sends nothing
+        return s.getsockname()[0]
+    except OSError:
+        return '127.0.0.1'
+    finally:
+        s.close()
 
 
 @cli.command()
