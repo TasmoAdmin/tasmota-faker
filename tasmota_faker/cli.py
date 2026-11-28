@@ -2,6 +2,7 @@ import csv
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -10,6 +11,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 import click
+from click.core import ParameterSource
 from platformdirs import user_state_dir
 
 STATE_DIR = Path(user_state_dir('tasmota-faker'))
@@ -51,6 +53,30 @@ def is_running(pid: int) -> bool:
         return True
 
 
+def _port_free(port: int) -> bool:
+    """Return True if nothing is bound to port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(('0.0.0.0', port))
+        except OSError:
+            return False
+    return True
+
+
+def _find_free_block(start: int, count: int, used: set[int]) -> int | None:
+    """First port >= start with `count` consecutive free ports, or None."""
+    port = start
+    while port + count <= 65536:
+        if all(
+            candidate not in used and _port_free(candidate)
+            for candidate in range(port, port + count)
+        ):
+            return port
+        port += 1
+    return None
+
+
 @click.group(help='Simulate Tasmota devices over the REST API.')
 def cli() -> None:
     pass
@@ -63,7 +89,8 @@ def cli() -> None:
     type=int,
     default=DEFAULT_PORT,
     show_default=True,
-    help='Port of the first new instance; subsequent instances increment it.',
+    help='Port of the first new instance; subsequent instances increment it. '
+    'When not given, the first free block of ports is used.',
 )
 @click.option(
     '--firmware-version',
@@ -84,7 +111,9 @@ def cli() -> None:
     show_default=True,
     help='Device hardware template used for Status 0 responses.',
 )
+@click.pass_context
 def start(
+    ctx: click.Context,
     instances: int,
     start_port: int,
     firmware_version: str,
@@ -95,18 +124,24 @@ def start(
 
     Adds to any already running instances, so you can mix parameters:
     start one esp8285 instance, then another with --template esp32.
+    Unless --start-port is given, the first free block of ports is used.
     """
     running = [e for e in read_instances() if is_running(e['pid'])]
 
-    port = start_port
-
     used_ports = {e['port'] for e in running}
-    new_ports = {port + i for i in range(instances)}
-    clashing = sorted(used_ports & new_ports)
-    if clashing:
-        raise click.ClickException(
-            f'Port(s) already in use by running instances: {clashing}'
-        )
+    if ctx.get_parameter_source('start_port') == ParameterSource.DEFAULT:
+        port = _find_free_block(start_port, instances, used_ports)
+        if port is None:
+            raise click.ClickException(
+                f'No free block of {instances} port(s) at or above {start_port}.'
+            )
+    else:
+        port = start_port
+        clashing = sorted(used_ports & {port + i for i in range(instances)})
+        if clashing:
+            raise click.ClickException(
+                f'Port(s) already in use by running instances: {clashing}'
+            )
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     entries = list(running)

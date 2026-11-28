@@ -21,8 +21,8 @@ uv run tasmota-faker run --port 5000
 Spawn multiple instances in the background on consecutive ports:
 
 ```bash
-uv run tasmota-faker start            # 1 instance on port 5000
-uv run tasmota-faker start 3          # ports 5000-5002
+uv run tasmota-faker start            # 1 instance on the next free port
+uv run tasmota-faker start 3          # 3 instances on the next free ports
 uv run tasmota-faker start 2 --start-port 5010 # mixed templates/ports: ports 5010-5011
 uv run tasmota-faker status           # show tracked instances
 uv run tasmota-faker stop             # stop them all
