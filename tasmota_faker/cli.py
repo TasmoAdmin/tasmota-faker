@@ -326,6 +326,7 @@ def _status_device_name(port: int, timeout: float = 3.0) -> str | None:
         return str(device_name)
     return None
 
+
 def _host_ip() -> str:
     """Primary outbound IPv4 address; '127.0.0.1' if undeterminable."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
