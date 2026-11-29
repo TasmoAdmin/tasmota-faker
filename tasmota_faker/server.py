@@ -1,6 +1,8 @@
 import json
 import os
+import random
 import re
+import time
 
 from flask import Flask, Response, request
 
@@ -9,6 +11,14 @@ from tasmota_faker import DEFAULT_OTA_URL, device_state, status_template
 instance = os.getenv('INSTANCE', '1')
 
 app = Flask(__name__)
+
+latency_ms = int(os.getenv('LATENCY_MS', '0'))
+
+
+@app.before_request
+def add_latency() -> None:
+    if latency_ms:
+        time.sleep(random.uniform(0, latency_ms / 1000))
 
 
 @app.route('/')

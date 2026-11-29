@@ -6,7 +6,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.request
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -21,6 +20,24 @@ DEFAULT_NUM_INSTANCES = 1
 DEFAULT_FIRMWARE_VERSION = '15.0.0'
 DEFAULT_UPGRADE_VERSION = '15.2.0'
 DEFAULT_PORT = 5000
+
+
+class Milliseconds(click.ParamType):
+    name = 'milliseconds'
+
+    def convert(
+        self, value: object, param: click.Parameter | None, ctx: click.Context | None
+    ) -> int:
+        text = str(value).strip().lower()
+        if text.endswith('ms'):
+            text = text[:-2].strip()
+        try:
+            ms = int(text)
+        except ValueError:
+            self.fail(f'{value!r} is not a valid number of milliseconds.', param, ctx)
+        if ms < 0:
+            self.fail('Latency must be non-negative.', param, ctx)
+        return ms
 
 
 def read_instances() -> list[dict]:
@@ -111,6 +128,14 @@ def cli() -> None:
     show_default=True,
     help='Device hardware template used for Status 0 responses.',
 )
+@click.option(
+    '--latency',
+    type=Milliseconds(),
+    default=None,
+    help='Add random artificial latency, uniformly distributed between '
+    '0 and this many milliseconds per request (e.g. 5000 or 5000ms). '
+    'Only applies to newly started instances.',
+)
 @click.pass_context
 def start(
     ctx: click.Context,
@@ -119,6 +144,7 @@ def start(
     firmware_version: str,
     upgrade_version: str,
     template: str,
+    latency: int | None,
 ) -> None:
     """Spawn INSTANCES new background device instances.
 
@@ -153,6 +179,8 @@ def start(
         env['FIRMWARE_VERSION'] = firmware_version
         env['UPGRADE_FIRMWARE_VERSION'] = upgrade_version
         env['TEMPLATE'] = template
+        if latency is not None:
+            env['LATENCY_MS'] = str(latency)
         log_path = STATE_DIR / f'instance-{instance_port}.log'
         with log_path.open('w') as log:
             proc = subprocess.Popen(
@@ -256,13 +284,13 @@ class TasmoAdminDevice:
         return [getattr(self, f.name) for f in fields(self)]
 
     @classmethod
-    def from_instance(cls, idx: int, entry: dict) -> 'TasmoAdminDevice':
+    def from_instance(cls, idx: int, entry: dict, host_ip: str) -> 'TasmoAdminDevice':
         port = entry['port']
-        name = _status_device_name(port) or f'test-device-{entry["instance"]}'
+        name = f'test-device-{entry["instance"]}'
         return cls(
             id=idx,
             name=name,
-            ip=_host_ip(),
+            ip=host_ip,
             username='',
             password='',
             img='bulb_1',
@@ -292,8 +320,9 @@ def dump_csv(directory: Path) -> None:
     if not instances:
         raise click.ClickException('No running instances tracked.')
 
+    host_ip = _host_ip()
     devices = [
-        TasmoAdminDevice.from_instance(idx, entry)
+        TasmoAdminDevice.from_instance(idx, entry, host_ip)
         for idx, entry in enumerate(
             sorted(instances, key=lambda e: e['instance']), start=1
         )
@@ -307,24 +336,6 @@ def dump_csv(directory: Path) -> None:
             writer.writerow(device.to_csv_row())
 
     click.echo(f'Wrote {len(devices)} device(s) to {out_path}')
-
-
-def _status_device_name(port: int, timeout: float = 3.0) -> str | None:
-    """Query a running instance's Status 0 endpoint for its device name."""
-    url = f'http://127.0.0.1:{port}/cm?cmnd=Status%200'
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode())
-    except (OSError, ValueError):
-        return None
-
-    friendly = data.get('Status', {}).get('FriendlyName')
-    if isinstance(friendly, list) and friendly:
-        return str(friendly[0])
-    device_name = data.get('Status', {}).get('DeviceName')
-    if device_name:
-        return str(device_name)
-    return None
 
 
 def _host_ip() -> str:
